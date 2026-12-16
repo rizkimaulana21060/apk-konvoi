@@ -26,6 +26,7 @@ small,.mut{color:var(--mut)}
 .pin{display:grid;place-items:center;border:3px solid #fff;border-radius:50%;width:42px;height:42px;font-size:24px;box-shadow:0 2px 8px #0008}
 .leaflet-popup-content button{display:block;width:180px;margin:6px 0}
 @media(min-width:800px){body{flex-direction:row-reverse}#panel{width:380px;max-height:none;border:0;border-right:4px dashed var(--line)}}
+.night{filter:invert(1) hue-rotate(180deg) brightness(.95)}
 </style></head><body>
 <div id="map"></div>
 <div id="panel">
@@ -63,9 +64,9 @@ const me=store.get('id')||crypto.randomUUID(); store.set('id',me);
 const color=['#35d0ba','#ffd23f','#ff8a3d','#b78cff','#4db8ff','#ff6fb5'][parseInt(me[0],16)%6];
 
 const map=L.map('map').setView([-2.5,118],5);
-const carto='https://{s}.basemaps.cartocdn.com/';
-const base={'Jalan':L.tileLayer(carto+'rastertiles/voyager/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO'}),
-'Malam':L.tileLayer(carto+'dark_all/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO'}),
+const osm='https://tile.openstreetmap.org/{z}/{x}/{y}.png',credit='© OpenStreetMap';
+const base={'Jalan':L.tileLayer(osm,{attribution:credit,maxZoom:19}),
+'Malam':L.tileLayer(osm,{attribution:credit,maxZoom:19,className:'night'}),
 'Satelit':L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'© Esri'})};
 base.Jalan.addTo(map); L.control.layers(base).addTo(map);
 
