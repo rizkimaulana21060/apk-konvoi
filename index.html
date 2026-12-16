@@ -29,11 +29,20 @@ small,.mut{color:var(--mut)}
 .night{filter:invert(1) hue-rotate(180deg) brightness(.95)}
 #stage{flex:1;min-height:0;position:relative}#map{height:100%}
 #view3d{position:absolute;inset:0;z-index:1001}
-#b3d,#follow{position:absolute;left:10px;bottom:30px;z-index:1002}#follow{bottom:82px}
+#b3d{position:absolute;left:10px;bottom:30px;z-index:1002}
+#stage.nav{position:fixed;inset:0;z-index:2000}.nav #b3d{top:10px;left:auto;right:10px;bottom:auto}
+#hud{position:absolute;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:1002}
+#hud .bar{display:flex;gap:6px;margin-bottom:6px}#hud .bar button{flex:1;padding:12px 4px;font-size:13px}
+#talk{touch-action:none;user-select:none;-webkit-user-select:none}
+#stat{background:var(--bg);border-radius:16px;padding:12px 14px}#stat b,#stat span{display:block}#stat span{font:700 24px 'Barlow Condensed',sans-serif;color:var(--go)}
+#toast{margin-bottom:6px;text-shadow:0 1px 4px #000;font-weight:600}
 </style><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 </head><body>
 <div id="stage"><div id="map"></div><div id="view3d" hidden></div>
-<button id="b3d" class="main">Mode 3D</button><button id="follow" hidden>Ikuti saya</button></div>
+<button id="b3d" class="main">Mulai jalan</button>
+<div id="hud" hidden><div id="toast"></div>
+<div class="bar"><button id="follow">Ikuti saya</button><button id="chat">Pesan</button><button id="talk" class="main">Tahan: bicara</button><button id="near">Terdekat</button></div>
+<div id="stat"><b id="turn">Belum ada rute</b><span id="nums"></span></div></div></div>
 <div id="panel">
 <h1>Konvoi</h1>
 <div class="row"><input id="name" placeholder="Nama kamu" maxlength="20"><input id="code" placeholder="Kode grup" maxlength="8"></div>
@@ -74,8 +83,8 @@ const osm='https://tile.openstreetmap.org/{z}/{x}/{y}.png',credit='© OpenStreet
 const base={'Jalan':L.tileLayer(osm,{attribution:credit,maxZoom:19}),
 'Malam':L.tileLayer(osm,{attribution:credit,maxZoom:19,className:'night'}),
 'Satelit':L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'© Esri'})};
-base.Jalan.addTo(map); map.attributionControl.setPrefix(false);
-let line=[]; L.control.layers(base).addTo(map);
+base.Satelit.addTo(map); map.attributionControl.setPrefix(false);
+let line=[],turns=[],total=0; L.control.layers(base).addTo(map);
 
 let stops=[],marks=L.layerGroup().addTo(map),path=L.layerGroup().addTo(map),routeTs=0,seq=0;
 let meet=null,near=L.layerGroup().addTo(map),client,key,topic,riders={},watch=null,last=null,sos=false,lock;
@@ -84,7 +93,7 @@ function decode(s){let i=0,lat=0,lng=0,out=[];const n=()=>{let r=0,sh=0,b;do{b=s
 while(i<s.length){lat+=n();lng+=n();out.push([lat/1e6,lng/1e6])}return out}
 
 async function draw(){
- const n=++seq; marks.clearLayers(); path.clearLayers(); line=[]; $('info').textContent='';
+ const n=++seq; marks.clearLayers(); path.clearLayers(); line=[]; turns=[]; $('info').textContent='';
  $('stops').innerHTML=stops.map((s,i)=>`<li>${i+1}. ${esc(s.name)}<button data-i="${i}" aria-label="Hapus titik">Hapus</button></li>`).join('');
  stops.forEach((s,i)=>L.marker([s.lat,s.lng]).bindTooltip(i+1+'. '+esc(s.name)).addTo(marks));
  $('meetinfo').textContent=meet?'':'Ketuk peta, lalu pilih Jadikan titik kumpul.';
@@ -99,7 +108,8 @@ async function draw(){
   if(mode==='motorcycle')body.costing_options={motorcycle:{use_tolls:0,use_highways:0}};
   const r=await fetch('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(body)));
   const d=await r.json(); if(n!==seq)return; if(!d.trip)throw 0;
-  const pts=d.trip.legs.flatMap(l=>decode(l.shape)); line=pts;
+  const pts=d.trip.legs.flatMap(l=>decode(l.shape)); line=pts; total=d.trip.summary.time; let off=0;
+  d.trip.legs.forEach(l=>{l.maneuvers.forEach(m=>{const k=m.type,t=[9,10,11].includes(k)?'Belok kanan':[14,15,16].includes(k)?'Belok kiri':[12,13].includes(k)?'Putar balik':k===26?'Masuk bundaran':[4,5,6].includes(k)?'Tiba di titik':'';if(t)turns.push({i:off+m.begin_shape_index,t})});off+=decode(l.shape).length});
   L.polyline(pts,{color:'#10263a',weight:9}).addTo(path);
   L.polyline(pts,{color:'#ffd23f',weight:3,dashArray:'10 10'}).addTo(path);
   map.fitBounds(L.latLngBounds(pts),{padding:[30,30]});
@@ -109,7 +119,7 @@ async function draw(){
 }
 async function seal(o){const iv=crypto.getRandomValues(new Uint8Array(12));
  const c=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(o)));
- return btoa(String.fromCharCode(...iv,...new Uint8Array(c)))}
+ return btoa(Array.from([...iv,...new Uint8Array(c)],x=>String.fromCharCode(x)).join(''))}
 async function open_(t){const b=Uint8Array.from(atob(t),c=>c.charCodeAt(0));
  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12))))}
 async function send(sub,o,retain){if(client?.connected){const t=topic;client.publish(t+sub,await seal(o),{retain})}}
@@ -163,6 +173,8 @@ async function connect(code){
  client.on('offline',()=>say('Sinyal putus, mencoba lagi…'));
  client.on('message',async(t,m)=>{try{const d=await open_(m.toString());
   if(t.endsWith('route')){if(d.ts>routeTs){routeTs=d.ts;stops=d.stops.slice(0,10);meet=Number.isFinite(d.meet?.lat)&&Number.isFinite(d.meet?.lng)?d.meet:null;$('mode').value=d.mode;draw()}}
+  else if(t.endsWith('chat'))toast(d.name+': '+d.text);
+  else if(t.endsWith('voice')){if(d.id!==me&&d.data.startsWith('data:audio')){toast(d.name+' sedang bicara');new Audio(d.data).play().catch(()=>toast('Ketuk layar agar suara bisa diputar.'))}}
   else if(d.bye)drop(d.id);
   else if(d.id!==me&&Number.isFinite(d.lat)&&Number.isFinite(d.lng)){if(d.sos&&!riders[d.id]?.sos){say('SOS dari '+d.name+'!');navigator.vibrate?.([400,200,400])}riders[d.id]={...riders[d.id],...d,seen:Date.now()};showRiders()}
  }catch{}});
@@ -173,7 +185,8 @@ async function startGps(){
  if(!navigator.geolocation)return say('Browser ini tidak mendukung GPS.');
  let first=true;
  $('gps').textContent='Sembunyikan lokasi';let sent=0;
- watch=navigator.geolocation.watchPosition(p=>{last={lat:p.coords.latitude,lng:p.coords.longitude,spd:(p.coords.speed||0)*3.6};
+ watch=navigator.geolocation.watchPosition(p=>{const o=last;last={h:o?.h||0,lat:p.coords.latitude,lng:p.coords.longitude,spd:(p.coords.speed||0)*3.6};
+  if(Number.isFinite(p.coords.heading)&&last.spd>3)last.h=p.coords.heading;
   if(first){first=false;map.setView([last.lat,last.lng],16);say(client?'Lokasimu dibagikan ke grup.':'Lokasimu tampil. Gabung grup agar teman bisa melihat.')}
   if(Date.now()-sent>4000){sent=Date.now();pos()}},()=>{stopGps();say('GPS ditolak. Izinkan lokasi di pengaturan browser.')},{enableHighAccuracy:true});
  try{lock=await navigator.wakeLock.request('screen')}catch{}
@@ -202,36 +215,53 @@ $('share').onclick=async()=>{if(!client)return say('Buat atau gabung grup dulu.'
 $('gmaps').onclick=()=>{if(!stops.length)return say('Tambahkan tujuan dulu.');
  const p=s=>s.lat+','+s.lng,end=stops.at(-1);
  window.open(`https://www.google.com/maps/dir/?api=1&destination=${p(end)}&waypoints=${stops.slice(0,-1).map(p).join('|')}&travelmode=${$('mode').value==='auto'?'driving':'two-wheeler'}`)};
-let g,gm=[],timer,following=true,prev,heading=0;
+let g,gm=[],timer,following=true,rec;
+const bike=c=>`<svg width="34" height="60" viewBox="0 0 34 60"><rect x="13" y="1" width="8" height="16" rx="4" fill="#111"/><rect x="12" y="42" width="10" height="17" rx="5" fill="#111"/><path d="M3 17h28" stroke="#111" stroke-width="4" stroke-linecap="round"/><path d="M17 11l8 13-3 24H12L9 24z" fill="${c}" stroke="#fff" stroke-width="2"/><circle cx="17" cy="29" r="8" fill="#fff" stroke="#111" stroke-width="2"/></svg>`;
+const geo=p=>({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:p.map(x=>[x[1],x[0]])}});
+const toast=t=>{$('toast').textContent=t;say(t);setTimeout(()=>{if($('toast').textContent===t)$('toast').textContent=''},8000)};
+function marker(o,html,opt){const el=document.createElement('div');el.innerHTML=html;gm.push(new maplibregl.Marker({element:el,...opt}).setLngLat([o.lng,o.lat]).addTo(g))}
+const tag=t=>`<b style="background:#10263a;color:#fff;padding:3px 8px;border-radius:6px">${esc(t)}</b>`;
 function sync3d(){
- if(!g?.getSource('route'))return;
- g.getSource('route').setData({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:line.map(p=>[p[1],p[0]])}});
- gm.forEach(m=>m.remove());
- const pin=(o,icon,label)=>{const el=document.createElement('div');el.style.textAlign='center';
-  el.innerHTML=`<div class="pin" style="background:#ffd23f;margin:auto">${icon}</div><b style="background:#10263a;padding:2px 6px;border-radius:6px">${esc(label)}</b>`;
-  gm.push(new maplibregl.Marker({element:el}).setLngLat([o.lng,o.lat]).addTo(g))};
- Object.values(riders).forEach(r=>pin(r,'🏍️',r.name));
- if(meet)pin(meet,'🚩','Titik kumpul');
- if(!last||watch===null)return;
- if(!prev)prev=last;
- else if(map.distance([prev.lat,prev.lng],[last.lat,last.lng])>8){
-  const rad=Math.PI/180,a=prev.lat*rad,b=last.lat*rad,dl=(last.lng-prev.lng)*rad;
-  heading=Math.atan2(Math.sin(dl)*Math.cos(b),Math.cos(a)*Math.sin(b)-Math.sin(a)*Math.cos(b)*Math.cos(dl))/rad;prev=last}
- if(following)g.easeTo({center:[last.lng,last.lat],bearing:heading,pitch:65,zoom:17,duration:900});
+ let i=0;
+ if(last&&line.length){let best=1e12;line.forEach((p,k)=>{const d=map.distance(p,[last.lat,last.lng]);if(d<best){best=d;i=k}})}
+ let left=0,whole=0;for(let k=1;k<line.length;k++){const d=map.distance(line[k-1],line[k]);whole+=d;if(k>i)left+=d}
+ const next=turns.find(t=>t.i>i);let far=0;if(next)for(let k=i+1;k<=next.i;k++)far+=map.distance(line[k-1],line[k]);
+ $('turn').textContent=next?`${next.t} ${far<1000?Math.round(far)+' m':(far/1000).toFixed(1)+' km'}`:line.length?'Ikuti rute':'Belum ada rute. Tambahkan tujuan dulu.';
+ $('nums').textContent=`${Math.round(last?.spd||0)} km/j`+(line.length?` · ${(left/1000).toFixed(1)} km lagi · ${Math.round(total*left/(whole||1)/60)} mnt`:'');
+ if(!g?.getSource('todo'))return;
+ g.getSource('done').setData(geo(line.slice(0,i+1)));g.getSource('todo').setData(geo(line.slice(i)));
+ gm.forEach(m=>m.remove());gm=[];
+ Object.entries(riders).forEach(([id,r])=>{
+  marker(r,bike(r.sos?'#ff5a5f':id===me?'#ffd23f':'#35d0ba'),{rotation:Number(r.h)||0,rotationAlignment:'map',pitchAlignment:'map'});
+  marker(r,tag(r.name),{offset:[0,-42]})});
+ if(meet)marker(meet,tag('🚩 Titik kumpul'));
+ if(following&&last&&watch!==null)g.easeTo({center:[last.lng,last.lat],bearing:last.h,pitch:65,zoom:17,offset:[0,100],duration:900});
 }
-$('b3d').onclick=()=>{
- const on=$('view3d').hidden;$('view3d').hidden=!on;$('follow').hidden=!on;$('b3d').textContent=on?'Kembali ke 2D':'Mode 3D';
- if(!on){clearInterval(timer);return}
+const esri='https://server.arcgisonline.com/ArcGIS/rest/services/';
+function nav(on){
+ $('stage').classList.toggle('nav',on);$('view3d').hidden=$('hud').hidden=!on;$('b3d').textContent=on?'Akhiri':'Mulai jalan';
+ clearInterval(timer);if(!on){map.invalidateSize();return}
  following=true;if(watch===null)startGps();
- if(!g){const c=last||map.getCenter();
-  g=new maplibregl.Map({container:'view3d',style:'https://tiles.openfreemap.org/styles/liberty',center:[c.lng,c.lat],zoom:16,pitch:65,maxPitch:75});
-  g.on('load',()=>{g.addSource('route',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
-   g.addLayer({id:'route',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#ff5a1f','line-width':10}});sync3d()});
+ if(!g){const c=last||map.getCenter(),sources={},layers=[];
+  ['World_Imagery','Reference/World_Transportation','Reference/World_Boundaries_and_Places'].forEach((n,k)=>{sources['s'+k]={type:'raster',tiles:[esri+n+'/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:18,attribution:'© Esri'};layers.push({id:'s'+k,type:'raster',source:'s'+k})});
+  g=new maplibregl.Map({container:'view3d',style:{version:8,sources,layers},center:[c.lng,c.lat],zoom:16,pitch:65,maxPitch:75});
+  g.on('load',()=>{[['done','#b8c2c8'],['todo','#ffd23f']].forEach(([id,col])=>{g.addSource(id,{type:'geojson',data:geo([])});
+   g.addLayer({id,type:'line',source:id,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':col,'line-width':11}})});sync3d()});
   g.on('dragstart',()=>following=false)}
- else g.resize();
- timer=setInterval(sync3d,1500);
-};
+ setTimeout(()=>g.resize(),50);timer=setInterval(sync3d,1500);
+}
+$('b3d').onclick=()=>nav($('view3d').hidden);
 $('follow').onclick=()=>{following=true;if(watch===null)startGps();sync3d()};
+$('near').onclick=()=>{nav(false);$('nears').previousElementSibling.scrollIntoView()};
+$('chat').onclick=()=>{if(!client)return toast('Gabung grup dulu.');const text=prompt('Pesan untuk rombongan');if(text)send('chat',{name:$('name').value,text:text.slice(0,120)})};
+let holding=false;
+$('talk').onpointerdown=async()=>{if(!client)return toast('Gabung grup dulu.');holding=true;
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:true});const stop=()=>st.getTracks().forEach(t=>t.stop());if(!holding)return stop();
+  const parts=[];rec=new MediaRecorder(st,{audioBitsPerSecond:16000});rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{stop();const f=new FileReader();f.onload=()=>send('voice',{id:me,name:$('name').value,data:f.result});f.readAsDataURL(new Blob(parts,{type:rec.mimeType}))};
+  rec.start();toast('Merekam, lepas untuk kirim');const r=rec;setTimeout(()=>{if(r.state==='recording')r.stop()},8000);
+ }catch{toast('Izinkan mikrofon di pengaturan browser.')}};
+$('talk').onpointerup=$('talk').onpointercancel=()=>{holding=false;if(rec?.state==='recording')rec.stop()};
 $('name').value=store.get('name')||'';
 $('code').value=location.hash.slice(1)||store.get('code')||'';
 if(location.hash.length>1)say('Isi nama, lalu tekan Gabung.');
