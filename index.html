@@ -36,13 +36,22 @@ small,.mut{color:var(--mut)}
 #talk{touch-action:none;user-select:none;-webkit-user-select:none}
 #stat{background:var(--bg);border-radius:16px;padding:12px 14px}#stat b,#stat span{display:block}#stat span{font:700 24px 'Barlow Condensed',sans-serif;color:var(--go)}
 #toast{margin-bottom:6px;text-shadow:0 1px 4px #000;font-weight:600}
+.nav #b3d{background:#5128d6;color:#fff;border-radius:14px}
+#hud .side{display:flex;flex-direction:column;gap:8px;align-items:flex-end;margin-bottom:8px}
+#hud .side button{position:relative;width:46px;height:46px;padding:0;background:#fff;color:#5128d6;border:0;font-size:20px;box-shadow:0 2px 8px #0004}
+#count{position:absolute;top:-5px;right:-5px;background:#5128d6;color:#fff;border-radius:9px;min-width:18px;font:600 12px/18px Barlow,sans-serif}
+#hud .bar button{background:#fff;color:#1d1b2e;border:0;box-shadow:0 2px 8px #0003}
+#hud .bar #talk{background:#5128d6;color:#fff}
+#stat{background:#fff0f2;color:#1d1b2e}#nums{display:flex;justify-content:space-between;margin-top:6px}
+#stat #nums span{color:#5128d6;font-size:22px}#nums small{display:block;color:#666;font:400 12px Barlow,sans-serif}
 </style><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 </head><body>
 <div id="stage"><div id="map"></div><div id="view3d" hidden></div>
 <button id="b3d" class="main">Mulai jalan</button>
 <div id="hud" hidden><div id="toast"></div>
-<div class="bar"><button id="follow">Ikuti saya</button><button id="chat">Pesan</button><button id="talk" class="main">Tahan: bicara</button><button id="near">Terdekat</button></div>
-<div id="stat"><b id="turn">Belum ada rute</b><span id="nums"></span></div></div></div>
+<div class="side"><button id="follow" aria-label="Ikuti saya">◎</button><button id="who" aria-label="Rombongan">👥<i id="count">0</i></button><button id="layer" aria-label="Ganti peta">🗺️</button></div>
+<div class="bar"><button id="all">🧭<br>Jalur</button><button id="chat">💬<br>Pesan</button><button id="talk">🎙️<br>Bicara</button><button id="near">📍<br>Terdekat</button></div>
+<div id="stat"><b id="turn">Belum ada rute</b><div id="nums"></div></div></div></div>
 <div id="panel">
 <h1>Konvoi</h1>
 <div class="row"><input id="name" placeholder="Nama kamu" maxlength="20"><input id="code" placeholder="Kode grup" maxlength="8"></div>
@@ -62,6 +71,8 @@ small,.mut{color:var(--mut)}
 <ul id="stops"></ul>
 <div class="row"><select id="mode"><option value="motorcycle">Motor (hindari tol)</option><option value="auto">Mobil</option></select><button id="gmaps">Navigasi di Google Maps</button></div>
 <div id="info"></div>
+<button id="see" class="main">Lihat rute</button>
+<ul id="dirs"></ul>
 
 <h2>Rombongan</h2>
 <ul id="riders"><li class="mut">Belum ada anggota.</li></ul>
@@ -93,18 +104,19 @@ function decode(s){let i=0,lat=0,lng=0,out=[];const n=()=>{let r=0,sh=0,b;do{b=s
 while(i<s.length){lat+=n();lng+=n();out.push([lat/1e6,lng/1e6])}return out}
 
 async function draw(){
- const n=++seq; marks.clearLayers(); path.clearLayers(); line=[]; turns=[]; $('info').textContent='';
+ const n=++seq; marks.clearLayers(); path.clearLayers(); line=[]; turns=[]; $('dirs').innerHTML=''; $('info').textContent='';
  $('stops').innerHTML=stops.map((s,i)=>`<li>${i+1}. ${esc(s.name)}<button data-i="${i}" aria-label="Hapus titik">Hapus</button></li>`).join('');
  stops.forEach((s,i)=>L.marker([s.lat,s.lng]).bindTooltip(i+1+'. '+esc(s.name)).addTo(marks));
  $('meetinfo').textContent=meet?'':'Ketuk peta, lalu pilih Jadikan titik kumpul.';
  if(meet){L.circleMarker([meet.lat,meet.lng],{radius:13,color:'#10263a',fillColor:'#35d0ba',fillOpacity:1}).bindTooltip('Titik kumpul',{permanent:true}).addTo(marks);
   const see=document.createElement('button'),del=document.createElement('button');see.textContent='Lihat titik kumpul';del.textContent='Hapus';
   see.onclick=()=>map.setView([meet.lat,meet.lng],15);del.onclick=()=>{meet=null;changed()};$('meetinfo').append(see,' ',del)}
- if(stops.length<2)return;
+ const way=stops.length===1&&last?[last,...stops]:stops;
+ if(way.length<2){if(stops.length)$('info').textContent='Tekan Tampilkan lokasi saya, atau tambah satu titik lagi.';return}
  $('info').textContent='Menghitung rute…';
  try{
   const mode=$('mode').value;
-  const body={locations:stops.map(s=>({lat:s.lat,lon:s.lng})),costing:mode};
+  const body={locations:way.map(s=>({lat:s.lat,lon:s.lng})),costing:mode};
   if(mode==='motorcycle')body.costing_options={motorcycle:{use_tolls:0,use_highways:0}};
   const r=await fetch('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(body)));
   const d=await r.json(); if(n!==seq)return; if(!d.trip)throw 0;
@@ -113,6 +125,7 @@ async function draw(){
   L.polyline(pts,{color:'#10263a',weight:9}).addTo(path);
   L.polyline(pts,{color:'#ffd23f',weight:3,dashArray:'10 10'}).addTo(path);
   map.fitBounds(L.latLngBounds(pts),{padding:[30,30]});
+  let from=0;$('dirs').innerHTML=turns.map(x=>{let m=0;for(let k=from+1;k<=x.i;k++)m+=map.distance(pts[k-1],pts[k]);from=x.i;return `<li>${x.t}<small>setelah ${m<1000?Math.round(m)+' m':(m/1000).toFixed(1)+' km'}</small></li>`}).join('');
   const t=d.trip.summary.time;
   $('info').textContent=`${d.trip.summary.length.toFixed(1)} km, sekitar ${Math.floor(t/3600)} j ${Math.round(t%3600/60)} mnt`;
  }catch{if(n===seq)$('info').textContent='Rute gagal dibuat. Coba titik lain atau jarak lebih pendek.'}
@@ -187,7 +200,7 @@ async function startGps(){
  $('gps').textContent='Sembunyikan lokasi';let sent=0;
  watch=navigator.geolocation.watchPosition(p=>{const o=last;last={h:o?.h||0,lat:p.coords.latitude,lng:p.coords.longitude,spd:(p.coords.speed||0)*3.6};
   if(Number.isFinite(p.coords.heading)&&last.spd>3)last.h=p.coords.heading;
-  if(first){first=false;map.setView([last.lat,last.lng],16);say(client?'Lokasimu dibagikan ke grup.':'Lokasimu tampil. Gabung grup agar teman bisa melihat.')}
+  if(first){first=false;if(stops.length===1)draw();map.setView([last.lat,last.lng],16);say(client?'Lokasimu dibagikan ke grup.':'Lokasimu tampil. Gabung grup agar teman bisa melihat.')}
   if(Date.now()-sent>4000){sent=Date.now();pos()}},()=>{stopGps();say('GPS ditolak. Izinkan lokasi di pengaturan browser.')},{enableHighAccuracy:true});
  try{lock=await navigator.wakeLock.request('screen')}catch{}
 }
@@ -220,14 +233,16 @@ const bike=c=>`<svg width="34" height="60" viewBox="0 0 34 60"><rect x="13" y="1
 const geo=p=>({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:p.map(x=>[x[1],x[0]])}});
 const toast=t=>{$('toast').textContent=t;say(t);setTimeout(()=>{if($('toast').textContent===t)$('toast').textContent=''},8000)};
 function marker(o,html,opt){const el=document.createElement('div');el.innerHTML=html;gm.push(new maplibregl.Marker({element:el,...opt}).setLngLat([o.lng,o.lat]).addTo(g))}
-const tag=t=>`<b style="background:#10263a;color:#fff;padding:3px 8px;border-radius:6px">${esc(t)}</b>`;
+const tag=t=>`<b style="background:#d6203a;color:#fff;padding:3px 8px;border-radius:6px">${esc(t)}</b>`;
 function sync3d(){
  let i=0;
  if(last&&line.length){let best=1e12;line.forEach((p,k)=>{const d=map.distance(p,[last.lat,last.lng]);if(d<best){best=d;i=k}})}
  let left=0,whole=0;for(let k=1;k<line.length;k++){const d=map.distance(line[k-1],line[k]);whole+=d;if(k>i)left+=d}
  const next=turns.find(t=>t.i>i);let far=0;if(next)for(let k=i+1;k<=next.i;k++)far+=map.distance(line[k-1],line[k]);
  $('turn').textContent=next?`${next.t} ${far<1000?Math.round(far)+' m':(far/1000).toFixed(1)+' km'}`:line.length?'Ikuti rute':'Belum ada rute. Tambahkan tujuan dulu.';
- $('nums').textContent=`${Math.round(last?.spd||0)} km/j`+(line.length?` · ${(left/1000).toFixed(1)} km lagi · ${Math.round(total*left/(whole||1)/60)} mnt`:'');
+ const col=(v,l)=>`<span>${v}<small>${l}</small></span>`;
+ $('nums').innerHTML=col(Math.round(last?.spd||0)+' km/j','Kecepatan')+col(line.length?(left/1000).toFixed(1)+' km':'-','Sisa jarak')+col(line.length?Math.round(total*left/(whole||1)/60)+' mnt':'-',esc(stops.at(-1)?.name||'Tujuan'));
+ $('count').textContent=Object.keys(riders).length;
  if(!g?.getSource('todo'))return;
  g.getSource('done').setData(geo(line.slice(0,i+1)));g.getSource('todo').setData(geo(line.slice(i)));
  gm.forEach(m=>m.remove());gm=[];
@@ -245,12 +260,18 @@ function nav(on){
  if(!g){const c=last||map.getCenter(),sources={},layers=[];
   ['World_Imagery','Reference/World_Transportation','Reference/World_Boundaries_and_Places'].forEach((n,k)=>{sources['s'+k]={type:'raster',tiles:[esri+n+'/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:18,attribution:'© Esri'};layers.push({id:'s'+k,type:'raster',source:'s'+k})});
   g=new maplibregl.Map({container:'view3d',style:{version:8,sources,layers},center:[c.lng,c.lat],zoom:16,pitch:65,maxPitch:75});
-  g.on('load',()=>{[['done','#b8c2c8'],['todo','#ffd23f']].forEach(([id,col])=>{g.addSource(id,{type:'geojson',data:geo([])});
+  g.on('load',()=>{g.addSource('light',{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© OpenStreetMap'});
+   g.addLayer({id:'light',type:'raster',source:'light',layout:{visibility:'none'}});[['done','#b8c2c8'],['todo','#5128d6']].forEach(([id,col])=>{g.addSource(id,{type:'geojson',data:geo([])});
    g.addLayer({id,type:'line',source:id,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':col,'line-width':11}})});sync3d()});
   g.on('dragstart',()=>following=false)}
  setTimeout(()=>g.resize(),50);timer=setInterval(sync3d,1500);
 }
 $('b3d').onclick=()=>nav($('view3d').hidden);
+$('all').onclick=()=>{if(!line.length)return toast('Belum ada rute. Tambahkan tujuan dulu.');following=false;
+ const b=new maplibregl.LngLatBounds();line.forEach(p=>b.extend([p[1],p[0]]));g.fitBounds(b,{padding:60,pitch:0,bearing:0})};
+$('see').onclick=()=>{if(!line.length)return say('Tambahkan tujuan, lalu tampilkan lokasimu.');map.fitBounds(line,{padding:[30,30]});$('map').scrollIntoView()};
+$('layer').onclick=()=>{if(!g?.getLayer('light'))return;g.setLayoutProperty('light','visibility',g.getLayoutProperty('light','visibility')==='none'?'visible':'none')};
+$('who').onclick=()=>toast(Object.values(riders).map(r=>r.name).join(', ')||'Belum ada anggota.');
 $('follow').onclick=()=>{following=true;if(watch===null)startGps();sync3d()};
 $('near').onclick=()=>{nav(false);$('nears').previousElementSibling.scrollIntoView()};
 $('chat').onclick=()=>{if(!client)return toast('Gabung grup dulu.');const text=prompt('Pesan untuk rombongan');if(text)send('chat',{name:$('name').value,text:text.slice(0,120)})};
